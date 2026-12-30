@@ -6,6 +6,7 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.net.Uri
 import android.os.Bundle
+import android.speech.RecognizerIntent
 import android.speech.tts.TextToSpeech
 import android.widget.*
 
@@ -38,6 +39,20 @@ class MainActivity : Activity() {
             mode.text = if (paused) "Mode: PAUSE" else "Mode: ACT"
             tts.stop()
         }
+        sendCommand = { said -> input.setText(said); send.performClick() }
+        val mic = Button(this).apply { text = "🎤 Bolo" }
+        mic.setOnClickListener {
+            tts.stop()
+            val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
+                .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+            try {
+                startActivityForResult(i, 1)
+            } catch (e: Exception) {
+                add("Max: Voice input is not available on this phone.")
+            }
+        }
         val row = LinearLayout(this).apply {
             addView(input, LinearLayout.LayoutParams(0, -2, 1f))
             addView(send)
@@ -47,7 +62,30 @@ class MainActivity : Activity() {
             addView(mode)
             addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
             addView(row)
+            addView(mic, LinearLayout.LayoutParams(-1, -2))
         })
+    }
+
+    private var sendCommand: (String) -> Unit = {}
+
+    override fun onActivityResult(request: Int, result: Int, data: Intent?) {
+        super.onActivityResult(request, result, data)
+        if (request != 1 || result != RESULT_OK) return
+        val said = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull() ?: return
+        sendCommand(said)
+    }
+
+    // "youtube kholo" -> "open youtube", "torch chalu karo" -> "torch on"
+    private fun normalize(text: String): String {
+        val c = text.trim().trimEnd('.', '?', '!')
+        val l = c.lowercase()
+        val kholo = Regex("^(.+?) (kholo|khol do|open karo)$").find(l)
+        return when {
+            kholo != null -> "open " + kholo.groupValues[1]
+            Regex("^(torch|flashlight) (on|chalu|jalao)( karo)?$").matches(l) -> "torch on"
+            Regex("^(torch|flashlight) (off|band|bujhao)( karo| kar do)?$").matches(l) -> "torch off"
+            else -> c
+        }
     }
 
     private fun add(line: String) {
@@ -55,7 +93,8 @@ class MainActivity : Activity() {
         scroll.post { scroll.fullScroll(ScrollView.FOCUS_DOWN) }
     }
 
-    private fun handle(cmd: String): String {
+    private fun handle(raw: String): String {
+        val cmd = normalize(raw)
         val c = cmd.lowercase()
         if (paused) return "I am paused."
         return try {
